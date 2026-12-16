@@ -1,0 +1,194 @@
+"""Command-line interface for fmtforge."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Sequence
+
+from . import __version__
+from .engine import (
+    SUPPORTED_PIECES,
+    SUPPORTED_WIDTHS,
+    EngineError,
+    FormatPlan,
+    WriteSpec,
+    build_plan,
+)
+from .simulator import verify_payload
+
+
+def _parse_int(text: str) -> int:
+    try:
+        return int(text, 0)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not an integer: {text!r}") from exc
+
+
+def _parse_write(text: str) -> WriteSpec:
+    if "=" not in text:
+        raise argparse.ArgumentTypeError(f"write must use ADDR=VALUE syntax, got {text!r}")
+    address_text, value_text = text.split("=", 1)
+    if not address_text or not value_text:
+        raise argparse.ArgumentTypeError(f"write must use ADDR=VALUE syntax, got {text!r}")
+    try:
+        address = int(address_text, 0)
+        value = int(value_text, 0)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"write must use integer ADDR=VALUE, got {text!r}"
+        ) from exc
+    return WriteSpec(address=address, value=value)
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="fmtforge",
+        description="Generate guarded %n format-string payloads and simulate them offline.",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    generate = subparsers.add_parser(
+        "generate",
+        help="generate a payload for one or more memory writes",
+        description=(
+            "Build a classic positional format-string payload. Each --write "
+            "value is split into 16-bit pieces by default and written with %hn."
+        ),
+    )
+    generate.add_argument(
+        "--offset",
+        type=_parse_int,
+        required=True,
+        help="stack argument index of the first packed address (1-based)",
+    )
+    generate.add_argument(
+        "--write",
+        dest="writes",
+        type=_parse_write,
+        action="append",
+        required=True,
+        metavar="ADDR=VALUE",
+        help="target address and value, in decimal or 0x hex; repeatable",
+    )
+    generate.add_argument(
+        "--arch",
+        type=int,
+        choices=(32, 64),
+        default=64,
+        help="pointer size of the target architecture (default: 64)",
+    )
+    generate.add_argument(
+        "--width",
+        type=int,
+        choices=SUPPORTED_WIDTHS,
+        default=4,
+        help="number of value bytes written per target (default: 4)",
+    )
+    generate.add_argument(
+        "--piece",
+        type=int,
+        choices=SUPPORTED_PIECES,
+        default=2,
+        help="bytes per %%n-family write: 1=%%hhn, 2=%%hn, 4=%%n (default: 2)",
+    )
+    generate.add_argument(
+        "--output",
+        choices=("repr", "hex", "raw"),
+        default="repr",
+        help="payload output format (default: repr)",
+    )
+    generate.add_argument(
+        "--check",
+        action="store_true",
+        help="evaluate the payload on a simulated memory image and verify all writes",
+    )
+    return parser
+
+
+def _apply_width(writes: list[WriteSpec], width: int) -> tuple[WriteSpec, ...]:
+    return tuple(
+        WriteSpec(address=write.address, value=write.value, width=width) for write in writes
+    )
+
+
+def _render_report(plan: FormatPlan) -> list[str]:
+    return [
+        f"length = {len(plan.payload)} bytes",
+        f"chunks = {len(plan.chunks)}",
+        f"format = {plan.format_string}",
+    ]
+
+
+def _check_lines(
+    payload: bytes, plan: FormatPlan, writes: Sequence[WriteSpec]
+) -> tuple[bool, list[str]]:
+    report = verify_payload(payload, plan, writes)
+    if not report.ok:
+        detail = report.error or "simulated writes do not match the request"
+        return False, [f"check: FAILED ({detail})"]
+    lines = ["check: OK"]
+    for index, check in enumerate(report.checks):
+        lines.append(
+            f"target {index}: 0x{check.address:0{plan.arch // 4}x} "
+            f"({check.width} bytes) = 0x{int.from_bytes(check.expected, 'little'):x}"
+        )
+    if report.simulation is not None:
+        lines.append(f"printed_bytes = {report.simulation.output_count}")
+        lines.append(f"write_events = {len(report.simulation.write_events)}")
+    return True, lines
+
+
+def _run_generate(args: argparse.Namespace) -> int:
+    writes = _apply_width(args.writes, args.width)
+    try:
+        plan = build_plan(
+            writes,
+            offset=args.offset,
+            arch=args.arch,
+            piece=args.piece,
+        )
+        valid = True
+        check_lines: list[str] = []
+        if args.check:
+            if args.output == "raw":
+                print("error: --check cannot be combined with --output raw", file=sys.stderr)
+                return 2
+            valid, check_lines = _check_lines(plan.payload, plan, writes)
+    except EngineError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if not valid:
+        for line in check_lines:
+            print(line, file=sys.stderr)
+        return 1
+
+    if args.output == "raw":
+        sys.stdout.buffer.write(plan.payload)
+        sys.stdout.buffer.flush()
+        return 0
+
+    if args.output == "hex":
+        print(plan.payload.hex())
+        if args.check:
+            print("\n".join(check_lines), file=sys.stderr)
+        return 0
+
+    print(f"payload = {plan.payload!r}")
+    for line in _render_report(plan):
+        print(line)
+    if args.check:
+        for line in check_lines:
+            print(line)
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "generate":
+        return _run_generate(args)
+    parser.error("unknown command")  # pragma: no cover - argparse enforces choices
+    return 2
