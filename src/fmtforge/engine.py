@@ -112,6 +112,7 @@ def build_plan(
     offset: int,
     arch: int = 64,
     piece: int = 2,
+    max_count: int | None = None,
 ) -> FormatPlan:
     """Build a format-string payload for the requested writes."""
 
@@ -121,6 +122,10 @@ def build_plan(
     ptr_size = pointer_size(arch)
     if piece not in SUPPORTED_PIECES:
         raise EngineError(f"piece must be one of {SUPPORTED_PIECES}, got {piece}")
+    if max_count is not None:
+        max_count = _as_int(max_count, "max_count")
+        if max_count < 1:
+            raise EngineError("max_count must be at least 1")
     validate_writes(writes)
 
     max_address = 1 << arch
@@ -143,6 +148,12 @@ def build_plan(
             )
 
     chunks.sort(key=lambda chunk: (chunk.value, chunk.address, chunk.write_index))
+    printed_total = chunks[-1].value if chunks else 0
+    if max_count is not None and printed_total > max_count:
+        raise EngineError(
+            f"plan would print {printed_total} bytes, above max_count {max_count}; "
+            "use a smaller --piece or raise --max-count"
+        )
 
     address_table = b"".join(chunk.address.to_bytes(ptr_size, "little") for chunk in chunks)
     directives: list[str] = []

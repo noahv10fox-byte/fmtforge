@@ -138,3 +138,41 @@ def test_invalid_conversions() -> None:
     for fmt in (b"%q", b"%0c", b"%"):
         with pytest.raises(SimulationError):
             simulate(plan.payload[:header] + fmt, plan)
+
+
+def test_randomized_plans_always_verify() -> None:
+    import random
+
+    rng = random.Random(2026)
+    for _ in range(120):
+        arch = rng.choice([32, 64])
+        piece = rng.choice([1, 2, 4])
+        widths = [w for w in (1, 2, 4, 8) if w % piece == 0]
+        width = rng.choice(widths)
+        count = rng.randint(1, 3)
+        base = rng.randrange(0x1000, 0x70000, 0x20)
+        writes = []
+        for index in range(count):
+            address = base + index * 0x10
+            value = rng.randrange(0, 1 << (8 * width))
+            writes.append(WriteSpec(address, value, width))
+        plan = build_plan(writes, offset=rng.randint(1, 20), arch=arch, piece=piece)
+        report = verify_payload(plan.payload, plan, writes)
+        assert report.ok, (writes, arch, piece)
+
+
+def test_fuzz_simulator_format_strings() -> None:
+    import random
+
+    writes = [WriteSpec(0x4000, 0x41424344, width=4)]
+    plan = build_plan(writes, offset=2)
+    header = len(plan.chunks) * plan.pointer_size
+    rng = random.Random(99)
+    alphabet = "%hnc$0123456789q$AB\x00"
+    for _ in range(400):
+        text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 40)))
+        try:
+            result = simulate(plan.payload[:header] + text.encode("latin-1"), plan)
+        except SimulationError:
+            continue
+        assert result.output_count >= 0

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Sequence
 
@@ -95,9 +96,16 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     generate.add_argument(
         "--output",
-        choices=("repr", "hex", "raw"),
+        choices=("repr", "hex", "raw", "json"),
         default="repr",
         help="payload output format (default: repr)",
+    )
+    generate.add_argument(
+        "--max-count",
+        type=_parse_int,
+        default=None,
+        metavar="N",
+        help="reject plans that would print more than N bytes in total",
     )
     generate.add_argument(
         "--check",
@@ -140,6 +148,59 @@ def _check_lines(
     return True, lines
 
 
+def _json_report(
+    plan: FormatPlan,
+    writes: Sequence[WriteSpec],
+    check_lines: list[str],
+) -> dict[str, object]:
+    report = verify_payload(plan.payload, plan, writes) if check_lines else None
+    data: dict[str, object] = {
+        "arch": plan.arch,
+        "offset": plan.offset,
+        "piece": plan.piece,
+        "pointer_size": plan.pointer_size,
+        "specifier": plan.specifier,
+        "length": len(plan.payload),
+        "format_string": plan.format_string,
+        "payload_hex": plan.payload.hex(),
+        "chunks": [
+            {
+                "address": chunk.address,
+                "value": chunk.value,
+                "piece": chunk.piece,
+                "write_index": chunk.write_index,
+            }
+            for chunk in plan.chunks
+        ],
+        "writes": [
+            {"address": write.address, "value": write.value, "width": write.width}
+            for write in writes
+        ],
+    }
+    if report is not None:
+        data["check"] = {
+            "ok": report.ok,
+            "error": report.error,
+            "printed_bytes": (
+                report.simulation.output_count if report.simulation is not None else None
+            ),
+            "write_events": (
+                len(report.simulation.write_events) if report.simulation is not None else None
+            ),
+            "targets": [
+                {
+                    "address": check.address,
+                    "width": check.width,
+                    "expected": check.expected.hex(),
+                    "actual": check.actual.hex(),
+                    "ok": check.ok,
+                }
+                for check in report.checks
+            ],
+        }
+    return data
+
+
 def _run_generate(args: argparse.Namespace) -> int:
     writes = _apply_width(args.writes, args.width)
     try:
@@ -148,6 +209,7 @@ def _run_generate(args: argparse.Namespace) -> int:
             offset=args.offset,
             arch=args.arch,
             piece=args.piece,
+            max_count=args.max_count,
         )
         valid = True
         check_lines: list[str] = []
@@ -161,6 +223,8 @@ def _run_generate(args: argparse.Namespace) -> int:
         return 2
 
     if not valid:
+        if args.output == "json":
+            print(json.dumps(_json_report(plan, writes, check_lines)))
         for line in check_lines:
             print(line, file=sys.stderr)
         return 1
@@ -168,6 +232,10 @@ def _run_generate(args: argparse.Namespace) -> int:
     if args.output == "raw":
         sys.stdout.buffer.write(plan.payload)
         sys.stdout.buffer.flush()
+        return 0
+
+    if args.output == "json":
+        print(json.dumps(_json_report(plan, writes, check_lines if args.check else []), indent=2))
         return 0
 
     if args.output == "hex":

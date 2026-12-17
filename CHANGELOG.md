@@ -2,18 +2,28 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.2.0] - 2026-12-17
+
+### Added
+
+- `--max-count N` planner guard: reject plans whose final printed byte count
+  would exceed `N` (useful with `--piece 4` and large values).
+- `--output json` for plan metadata and, with `--check`, structured
+  verification results per target.
+- Randomized plan/verify tests across both architectures, all piece sizes and
+  widths, plus a 400-case simulator format-string fuzz loop.
+
+### Changed
+
+- The README documents JSON output, the planner guard, and simulator limits in
+  more detail.
+
 ## [0.1.0] - 2026-12-16
 
 ### Added
 
-- `fmtforge generate` command that builds positional format-string payloads
-  with `%hhn`, `%hn` or `%n` writes for 32-bit and 64-bit pointer layouts.
-- Offset calculation for split write pieces, stack argument indexes and
-  printed-byte padding.
-- Validation for overlapping targets, values wider than the requested width
-  and out-of-range addresses.
-- `--check` mode that evaluates the payload on a sparse simulated memory and
-  confirms every target contains the requested value.
-- Output modes `repr`, `hex` and `raw`.
-- Tests for payload planning, simulation, tampered payloads and CLI errors.
-- CI, tag-driven release workflow and MIT license.
+- Plan builder for positional `%n`/`%hn`/`%hhn` payloads on 32-bit and 64-bit
+  little-endian targets, with overlapping-write and range validation.
+- Sparse simulated memory and printf-subset evaluator with `--check`
+  verification, `repr`/`hex`/`raw` output modes, tests, CI, release workflow
+  and MIT license.

@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 
-_Version: 0.1.0_
+_Version: 0.2.0_
 
 `fmtforge` turns a requested list of memory writes into a classic printf
 format-string payload. It splits each value into small pieces, calculates the
@@ -79,9 +79,16 @@ fmtforge generate --offset N --write ADDR=VALUE [options]
 - `--width {1,2,4,8}`: value width in bytes for all writes (default `4`).
 - `--piece {1,2,4}`: bytes per conversion: `1` uses `%hhn`, `2` uses `%hn`,
   `4` uses `%n` (default `2`). The width must be a multiple of the piece size.
-- `--output {repr,hex,raw}`: payload presentation (default `repr`). `hex`
-  prints only the hex payload; `raw` writes the exact bytes to stdout. With
-  `--check`, the report goes to stderr for `hex` and `raw` is rejected.
+- `--output {repr,hex,raw,json}`: payload presentation (default `repr`). `hex`
+  prints only the hex payload; `raw` writes the exact bytes to stdout; `json`
+  prints plan metadata (`arch`, `offset`, `piece`, `specifier`, `length`,
+  `format_string`, `payload_hex`, `chunks`, `writes`) and, with `--check`, a
+  `check` object with `ok`, `printed_bytes`, `write_events` and per-target
+  `expected`/`actual`/`ok` values. With `--check`, the report goes to stderr
+  for `hex` and `raw` is rejected.
+- `--max-count N`: reject the plan when the final printed byte count would
+  exceed `N`. This guards against huge `--piece 4` directives such as
+  `%4294967295c`; the error says how many bytes the plan would print.
 - `--check`: evaluate the generated payload in simulated memory and verify
   every requested write.
 
@@ -101,6 +108,51 @@ fmtforge generate --offset 2 --arch 32 --piece 1 --width 4 --write 0x804a000=0xd
    then `%<offset + position>$<modifier>`.
 4. Addresses are packed in that same order into one pointer-sized slot per
    piece, so argument `offset + position` resolves to the right address.
+5. Before emitting anything, the planner verifies that the last (largest)
+   piece value fits under `--max-count` when that option is given.
+
+## Showcase
+
+Machine-readable plan with verification (`--output json --check`) for the
+same write:
+
+```console
+$ fmtforge generate --offset 6 --write 0x404060=0x41424344 --output json --check
+{
+  "arch": 64,
+  "offset": 6,
+  "piece": 2,
+  "pointer_size": 8,
+  "specifier": "%hn",
+  "length": 38,
+  "format_string": "%16706c%6$hn%514c%7$hn",
+  "payload_hex": "6240400000000000604040000000000025313637303663253624686e2535313463253724686e",
+  "chunks": [
+    {"address": 4210786, "value": 16706, "piece": 2, "write_index": 0},
+    {"address": 4210784, "value": 17220, "piece": 2, "write_index": 0}
+  ],
+  "writes": [{"address": 4210784, "value": 1094861636, "width": 4}],
+  ...
+}
+```
+
+The `check` object of that output is `"ok": true` with `"printed_bytes":
+17220`, `"write_events": 2` and target 0 `expected` `"44434241"` equal to
+`actual` `"44434241"`.
+
+Guarding a large `--piece 4` plan:
+
+```console
+$ fmtforge generate --offset 1 --write 0x1000=0x41424344 --piece 4 --max-count 100000
+error: plan would print 1094861636 bytes, above max_count 100000; use a smaller --piece or raise --max-count
+$ echo $?
+2
+```
+
+Randomized tests build 120 plans across both architectures, all piece sizes
+and widths 1/2/4/8, then simulate each one and require every requested write
+to match. A 400-case fuzz loop feeds random format strings to the simulator;
+it must either report a `SimulationError` or return a consistent result.
 
 ## Limits
 
@@ -111,10 +163,20 @@ fmtforge generate --offset 2 --arch 32 --piece 1 --width 4 --write 0x804a000=0xd
 - Address tables often contain NUL bytes. The tool does not remove NUL bytes,
   newlines or other restricted bytes from the payload.
 - `--piece 4` with large values can request a very large printed-byte count.
-  The default 16-bit pieces keep the count at or below 65535 per chunk.
+  The default 16-bit pieces keep the count at or below 65535 per chunk. The
+  planner does not impose a limit unless `--max-count` is passed; the
+  simulator counts printed bytes without allocating any padding text.
 - The simulator implements only literal bytes, `%%`, `%c`/`%<width>c`, and
-  positional `%n`, `%hn` and `%hhn`. It is a verification aid, not a full
-  printf implementation.
+  positional `%n`, `%hn` and `%hhn`. Flags, precision, positional `%c`, other
+  length modifiers such as `%ln` or `%lln` and non-positional `%n` raise
+  `SimulationError`; it is a verification aid, not a full printf
+  implementation. Simulated memory is a sparse byte map without page
+  permissions, alignment faults or address-space limits.
+- `--offset` values are not bounded except by the 1-based lower limit; the
+  simulator only rejects argument indexes outside the packed address table.
+- JSON output and the check report describe the planner's own model. They do
+  not prove behavior against a real C library's printf, where padding limits,
+  locale and output errors can change the byte count.
 - Use it only on binaries and systems you own or are explicitly authorized to
   test.
 

@@ -175,10 +175,63 @@ def test_cli_version(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc:
         main(["--version"])
     assert exc.value.code == 0
-    assert capsys.readouterr().out.strip() == "fmtforge 0.1.0"
+    assert capsys.readouterr().out.strip() == "fmtforge 0.2.0"
 
 
 def test_cli_missing_command() -> None:
     with pytest.raises(SystemExit) as exc:
         main([])
     assert exc.value.code == 2
+
+
+def test_cli_json_output_with_check(capsys: pytest.CaptureFixture[str]) -> None:
+    import json
+
+    code = main(
+        [
+            "generate",
+            "--offset",
+            "6",
+            "--write",
+            "0x404060=0x41424344",
+            "--output",
+            "json",
+            "--check",
+        ]
+    )
+    assert code == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["arch"] == 64
+    assert data["specifier"] == "%hn"
+    assert data["length"] == 38
+    assert data["payload_hex"].startswith("62404000000000006040400000000000")
+    assert data["check"]["ok"] is True
+    assert data["check"]["printed_bytes"] == 17220
+    assert data["check"]["write_events"] == 2
+    assert data["check"]["targets"][0]["expected"] == "44434241"
+    assert data["chunks"][0]["value"] == 0x4142
+
+    plain = main(["generate", "--offset", "1", "--write", "0x1000=0x2a", "--output", "json"])
+    assert plain == 0
+    plain_data = json.loads(capsys.readouterr().out)
+    assert "check" not in plain_data
+    assert plain_data["format_string"]
+
+
+def test_cli_max_count_and_version(capsys: pytest.CaptureFixture[str]) -> None:
+    assert (
+        main(["generate", "--offset", "1", "--write", "0x1000=0x41424344", "--max-count", "10"])
+        == 2
+    )
+    assert "above max_count 10" in capsys.readouterr().err
+    assert (
+        main(
+            ["generate", "--offset", "1", "--write", "0x1000=0x2a", "--max-count", "42", "--check"]
+        )
+        == 0
+    )
+    assert "check: OK" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
+    assert capsys.readouterr().out.strip() == "fmtforge 0.2.0"

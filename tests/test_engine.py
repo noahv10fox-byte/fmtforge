@@ -124,3 +124,24 @@ def test_overlapping_writes_rejected() -> None:
 
 def test_adjacent_writes_allowed() -> None:
     validate_writes([WriteSpec(0x1000, 1, width=4), WriteSpec(0x1004, 2, width=4)])
+
+
+def test_max_count_limits_printed_bytes() -> None:
+    writes = [WriteSpec(0x1000, 0x41424344, width=4)]
+    with pytest.raises(EngineError, match="above max_count 100"):
+        build_plan(writes, offset=1, max_count=100)
+    plan = build_plan(writes, offset=1, max_count=0x4344)
+    assert plan.chunks[-1].value == 0x4344
+    with pytest.raises(EngineError, match="max_count must be at least 1"):
+        build_plan(writes, offset=1, max_count=0)
+    with pytest.raises(EngineError, match="integer"):
+        build_plan(writes, offset=1, max_count=True)
+
+
+def test_large_piece_and_address_space_edges() -> None:
+    plan = build_plan([WriteSpec(0xFFFFFFFE, 1, width=2)], offset=1, arch=32, piece=2)
+    assert plan.chunks[0].address == 0xFFFFFFFE
+    with pytest.raises(EngineError, match="exceeds"):
+        build_plan([WriteSpec(0xFFFFFFFF, 1, width=2)], offset=1, arch=32, piece=2)
+    with pytest.raises(EngineError, match="does not fit"):
+        build_plan([WriteSpec(0x1000, 0x1FF, width=1)], offset=1, piece=1)
