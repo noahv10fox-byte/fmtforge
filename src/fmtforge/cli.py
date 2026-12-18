@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from . import __version__
 from .engine import (
@@ -15,6 +16,8 @@ from .engine import (
     FormatPlan,
     WriteSpec,
     build_plan,
+    find_offsets,
+    parse_leak,
 )
 from .simulator import verify_payload
 
@@ -112,6 +115,18 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="evaluate the payload on a simulated memory image and verify all writes",
     )
+
+    find = subparsers.add_parser(
+        "find-offset",
+        help="find where a marker value lands in leaked %%p output",
+        description="Locate argument offsets for a marker value in a leaked pointer list.",
+    )
+    find.add_argument("leak", help="leaked token list, @FILE or - for stdin")
+    find.add_argument(
+        "--marker", required=True, type=_parse_int, help="marker value in decimal or hex"
+    )
+    find.add_argument("--arch", type=int, choices=(32, 64), default=64, help="target pointer size")
+    find.add_argument("--json", action="store_true", help="emit JSON")
     return parser
 
 
@@ -253,10 +268,53 @@ def _run_generate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_find_offset(args: argparse.Namespace) -> int:
+    source = args.leak
+    if source == "-":
+        buffer = getattr(sys.stdin, "buffer", None)
+        text = (
+            buffer.read().decode("utf-8", errors="replace")
+            if buffer is not None
+            else sys.stdin.read()
+        )
+    elif source.startswith("@"):
+        try:
+            text = Path(source[1:]).read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            print(f"error: cannot read {source[1:]}: {exc.strerror or exc}", file=sys.stderr)
+            return 2
+    else:
+        text = source
+    tokens = parse_leak(text)
+    try:
+        offsets = find_offsets(tokens, args.marker, arch=args.arch)
+    except EngineError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "marker": f"0x{args.marker:x}",
+                    "arch": args.arch,
+                    "token_count": len(tokens),
+                    "offsets": offsets,
+                }
+            )
+        )
+    elif offsets:
+        print("offsets: " + " ".join(str(offset) for offset in offsets))
+    else:
+        print("no matching offset found")
+    return 0 if offsets else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     if args.command == "generate":
         return _run_generate(args)
+    if args.command == "find-offset":
+        return _run_find_offset(args)
     parser.error("unknown command")  # pragma: no cover - argparse enforces choices
     return 2

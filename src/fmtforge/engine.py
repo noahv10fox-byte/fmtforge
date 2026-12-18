@@ -177,3 +177,42 @@ def build_plan(
         format_string=format_string,
         payload=payload,
     )
+
+
+def parse_leak(text: str) -> list[int | None]:
+    """Split leaked ``%p`` output into integer slots, keeping positions stable."""
+
+    tokens: list[int | None] = []
+    for raw in text.split():
+        token = raw.strip(",;[]")
+        if token in {"", "(nil)", "nil", "(0x0)", "0x0"}:
+            tokens.append(None)
+            continue
+        try:
+            tokens.append(int(token, 0))
+        except ValueError:
+            tokens.append(None)
+    return tokens
+
+
+def find_offsets(tokens: list[int | None], marker: int, *, arch: int = 64) -> list[int]:
+    """Return the 1-based argument offsets whose leaked value matches ``marker``."""
+
+    if arch not in (32, 64):
+        raise EngineError(f"arch must be 32 or 64, got {arch}")
+    mask = (1 << arch) - 1
+    wanted = marker & mask
+    matches = [
+        index
+        for index, value in enumerate(tokens, start=1)
+        if value is not None and value & mask == wanted
+    ]
+    if arch == 32 and marker > 0xFFFFFFFF:
+        for index in range(len(tokens) - 1):
+            low, high = tokens[index], tokens[index + 1]
+            if low is None or high is None:
+                continue
+            combined = ((high & 0xFFFFFFFF) << 32) | (low & 0xFFFFFFFF)
+            if combined == marker and index + 1 not in matches:
+                matches.append(index + 1)
+    return sorted(matches)

@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.3.0] - 2026-12-17
+
+### Added
+
+- Added the `find-offset` subcommand to locate a marker value in leaked `%p`
+  output, with `--arch 32|64`, `--json`, `@FILE` and stdin input.
+- Exported `parse_leak` and `find_offsets` with support for 32-bit split
+  marker pairs and stable slots for unparsable tokens.
+- New regression tests for the parser, CLI, error paths and offset matching.
+
 ## [0.2.0] - 2026-12-17
 
 ### Added

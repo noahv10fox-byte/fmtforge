@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 
-_Version: 0.2.0_
+_Version: 0.3.0_
 
 `fmtforge` turns a requested list of memory writes into a classic printf
 format-string payload. It splits each value into small pieces, calculates the
@@ -154,6 +154,22 @@ and widths 1/2/4/8, then simulate each one and require every requested write
 to match. A 400-case fuzz loop feeds random format strings to the simulator;
 it must either report a `SimulationError` or return a consistent result.
 
+## Finding the offset from a leak (0.3.0)
+
+`find-offset` reads leaked `%p` tokens and reports the 1-based argument offset
+where a marker value appears:
+
+```sh
+fmtforge find-offset "(nil) 0x1 0x41414141 0x7f" --marker 0x41414141
+# offsets: 3
+fmtforge find-offset @leak.txt --marker 0x0000000141414141 --arch 32 --json
+```
+
+The parser accepts decimal and `0x` hex tokens, `(nil)`, comma-separated output
+and unparsable tokens (which keep their slot but never match). On `--arch 32`
+with a marker wider than 32 bits, the tool also checks adjacent token pairs in
+little-endian order. The command exits 1 when no offset matches, 2 on bad input.
+
 ## Limits
 
 - The model assumes little-endian targets and contiguous pointer-sized stack
@@ -179,6 +195,10 @@ it must either report a `SimulationError` or return a consistent result.
   locale and output errors can change the byte count.
 - Use it only on binaries and systems you own or are explicitly authorized to
   test.
+
+- - `find-offset` only parses a paste of leaked tokens. It does not send a probe
+  to a target program, and libc versions that print padding or pointer widths
+  differently can shift the reported index.
 
 ## Development
 

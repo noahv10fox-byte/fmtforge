@@ -175,7 +175,7 @@ def test_cli_version(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc:
         main(["--version"])
     assert exc.value.code == 0
-    assert capsys.readouterr().out.strip() == "fmtforge 0.2.0"
+    assert capsys.readouterr().out.strip() == "fmtforge 0.3.0"
 
 
 def test_cli_missing_command() -> None:
@@ -234,4 +234,4 @@ def test_cli_max_count_and_version(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc:
         main(["--version"])
     assert exc.value.code == 0
-    assert capsys.readouterr().out.strip() == "fmtforge 0.2.0"
+    assert capsys.readouterr().out.strip() == "fmtforge 0.3.0"
